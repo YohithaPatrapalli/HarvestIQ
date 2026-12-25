@@ -77,13 +77,18 @@ def main():
                 reason = "exact duplicate"
             else:
                 seen.add(tuple(row))
-                good.append([path.name, row_no] + row)
+                status, correction = "loaded", ""
+                if party is not None and row[party] != row[party].strip():
+                    row[party] = row[party].strip()
+                    status = "loaded with correction"
+                    correction = "removed extra spaces in PARTY_NAME"
+                good.append([path.name, row_no, status, correction] + row)
                 continue
-            set_aside.append([path.name, row_no, reason, repr(row)])
-        frames.append(pd.DataFrame(good, columns=["_source_file", "_row_no"] + cols, dtype=object))
+            set_aside.append([path.name, row_no, reason, repr(row), "set aside"])
+        frames.append(pd.DataFrame(good, columns=["_source_file", "_row_no", "_status", "_correction"] + cols, dtype=object))
 
     con = duckdb.connect(str(OUT / "harvestiq.duckdb"))
-    aside = pd.DataFrame(set_aside, columns=["_source_file", "_row_no", "reason", "raw_row"], dtype=object)
+    aside = pd.DataFrame(set_aside, columns=["_source_file", "_row_no", "reason", "raw_row", "_status"], dtype=object)
     for table, df in (("raw_transactions", pd.concat(frames, ignore_index=True)), ("set_aside", aside)):
         select = ", ".join('CAST("{0}" AS VARCHAR) AS "{0}"'.format(c.replace('"', '""')) for c in df.columns)
         con.register("incoming", df)
@@ -102,6 +107,13 @@ def main():
                     "set_aside": aside_n, "difference": file_rows[path.name] - loaded - aside_n,
                     "sha256_before": before[path.name], "sha256_after": after,
                     "unchanged": before[path.name] == after})
+
+    counts = con.execute("""
+        SELECT _status, COUNT(*) FROM (
+            SELECT _status FROM raw_transactions
+            UNION ALL SELECT _status FROM set_aside
+        ) GROUP BY _status""").fetchall()
+    print(counts, "total file rows:", sum(file_rows.values()))
     con.close()
 
     log = pd.DataFrame(log)
